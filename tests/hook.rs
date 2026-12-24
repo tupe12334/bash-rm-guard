@@ -1,6 +1,7 @@
 //! Runs the release binary the way Claude Code runs a hook.
 
 use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -92,6 +93,51 @@ fn never_sources_bash_env_while_checking() {
     let (code, _) = bash_with_env("a\n| b", &[("BASH_ENV", &env_file)]);
     assert_eq!(code, 0);
     assert!(!marker.exists(), "BASH_ENV ran during the check");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A folder with a fake bash that reports `version` and accepts, and a fake zsh that rejects.
+fn fake_shells(name: &str, version: &str) -> PathBuf {
+    let dir = scratch_dir(name);
+    let bash_body =
+        format!(r#"[ "$1" = --version ] && echo "GNU bash, version {version}(1)-release"; exit 0"#);
+    fake_tool(&dir, "bash", &bash_body);
+    fake_tool(&dir, "zsh", "exit 1");
+    dir
+}
+
+/// A PATH with `dir` first, so the hook finds the fake tools before the real ones.
+fn path_first(dir: &Path) -> PathBuf {
+    PathBuf::from(format!(
+        "{}:{}",
+        dir.display(),
+        std::env::var("PATH").unwrap_or_default()
+    ))
+}
+
+fn fake_tool(dir: &Path, name: &str, body: &str) {
+    let path = dir.join(name);
+    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn denies_what_zsh_rejects_when_bash_is_older_than_4() {
+    let dir = fake_shells("old-bash", "3.2.57");
+    let path = path_first(&dir);
+    let (code, out) = bash_with_env("a\n| b", &[("PATH", &path)]);
+    assert_eq!(code, 0);
+    assert!(out.contains(r#""permissionDecision":"deny""#), "{out}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ignores_what_zsh_rejects_when_bash_is_4_or_newer() {
+    let dir = fake_shells("new-bash", "5.2.15");
+    let path = path_first(&dir);
+    let (code, out) = bash_with_env("a\n| b", &[("PATH", &path)]);
+    assert_eq!(code, 0);
+    assert!(out.is_empty(), "{out}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -30,7 +30,7 @@ pub(crate) fn check(script: &str) -> Option<String> {
     if !tree.root_node().has_error() {
         return None;
     }
-    rejected_by_bash(script).then(|| MESSAGE.to_owned())
+    rejected(script).then(|| MESSAGE.to_owned())
 }
 
 /// True when a `command_substitution` holds a `list` (`||` or `&&`) with a `subshell` in it.
@@ -59,14 +59,41 @@ fn has_subshell_list_in_substitution(tree: &tree_sitter::Tree) -> bool {
     false
 }
 
-/// True only when `bash -n` ran, exited nonzero, and finished within `LIMIT`.
-/// Every other outcome, such as a missing bash, gives no opinion.
-fn rejected_by_bash(script: &str) -> bool {
-    let Ok(mut child) = Command::new("bash")
-        .args(["--norc", "--noprofile", "-n"])
-        // A non-interactive bash reads these at startup, which would run code.
+/// True when `bash -n` rejects the script, or when bash is older than 4 and `zsh -n` does.
+/// macOS /bin/bash is 3.2 and accepts some commands that Claude Code rejects.
+fn rejected(script: &str) -> bool {
+    rejected_by("bash", &["--norc", "--noprofile", "-n"], script)
+        || (bash_is_older_than_4() && rejected_by("zsh", &["-f", "-n"], script))
+}
+
+/// True when `bash --version` reports a major version below 4. Any failure gives false.
+fn bash_is_older_than_4() -> bool {
+    let Ok(out) = Command::new("bash")
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+    else {
+        return false;
+    };
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .next()
+        .and_then(|line| line.split("version ").nth(1))
+        .and_then(|version| version.split('.').next()?.parse::<u32>().ok())
+        .is_some_and(|major| major < 4)
+}
+
+/// True only when `program` ran, exited nonzero, and finished within `LIMIT`.
+/// Every other outcome, such as a missing program, gives no opinion.
+fn rejected_by(program: &str, args: &[&str], script: &str) -> bool {
+    let Ok(mut child) = Command::new(program)
+        .args(args)
+        // A non-interactive shell reads these at startup, which would run code.
+        // zsh reads ZDOTDIR for its rc files. `-f` skips them, but /etc/zshenv still runs.
         .env_remove("BASH_ENV")
         .env_remove("ENV")
+        .env_remove("ZDOTDIR")
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

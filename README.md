@@ -73,7 +73,7 @@ The message for form 1 says that a command substitution runs a subshell after
 The bash check runs `bash` from `PATH` with `BASH_ENV` and `ENV` removed, and
 its output sent to null. If bash is missing, cannot start, or does not finish in
 2 seconds, the command is allowed. In a test, `bash -n` did not run a `BASH_ENV`
-file, so the removal is a guard, not a proven need.
+file, so the removal is a guard, not a proven need. On bash older than 4, such as macOS /bin/bash 3.2, `zsh -f -n` also denies a command it rejects.
 
 Evidence for form 1 came from 20 headless sessions. Candidate 4 gave the
 approval phrase twice. Candidate 15 gave it once in two runs. Candidate 3 has
