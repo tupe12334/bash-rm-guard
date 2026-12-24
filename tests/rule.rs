@@ -67,32 +67,71 @@ fn denies_a_substitution_after_cd_with_a_redirect() {
 
 #[test]
 fn denies_rm_in_a_pipeline() {
-    denied(r#"true | rm -rf "$x""#);
+    denied(r#"true | rm -rf "$x/a""#);
 }
 
 #[test]
 fn denies_rm_in_a_subshell() {
-    denied(r#"(rm -r "$x")"#);
+    denied(r#"(rm -r "$x/a")"#);
 }
 
 #[test]
 fn denies_rm_after_and_with_long_force() {
-    denied(r#"true && rm --force "$x""#);
+    denied(r#"true && rm --force "$x/a""#);
 }
 
 #[test]
 fn denies_rm_with_end_of_options_marker() {
-    denied(r#"rm -rf -- "$x""#);
+    denied(r#"rm -rf -- "$x/a""#);
 }
 
 #[test]
 fn denies_an_unquoted_variable_after_combined_flags() {
-    denied("rm -fR $x");
+    denied("rm -fR $x/a");
 }
 
 #[test]
 fn denies_rm_inside_a_command_substitution() {
-    denied(r#"echo $(rm -rf "$x")"#);
+    denied(r#"echo $(rm -rf "$x/a")"#);
+}
+
+#[test]
+fn denies_the_owner_cases() {
+    for command in [
+        r#"rm -rf "$B/$d""#,
+        r#"rm -rf "$HOME/.cache/x/y""#,
+        r#"rm -rf "$X/""#,
+        r#"rm -rf "$X"/y"#,
+        "rm -rf $X/*",
+        r#"rm -rf "${X}/a""#,
+        r#"rm -rf "${X:-}/a""#,
+        r#"rm -rf /ok "$X/a""#,
+        r#"rm -rf "$1/a""#,
+        r#"rm -rf "$(dirname a)""#,
+        "rm -rf `pwd`/x",
+    ] {
+        denied(command);
+    }
+}
+
+#[test]
+fn allows_the_owner_cases() {
+    for command in [
+        r#"rm -f "$f""#,
+        r#"rm -rf "$X""#,
+        r#"rm -rf "/home/x/$y""#,
+        "rm -f build/$x.o",
+        r#"rm -rf "${X:?}/$Y""#,
+        r#"rm -f "$tmp.log""#,
+    ] {
+        allowed(command);
+    }
+}
+
+#[test]
+fn rewrites_only_the_variables_of_the_operand() {
+    let message = denied(r#"rm -rf "$X/a""#);
+    assert!(message.contains(r#"rewrite it as "${X:?}/a""#), "{message}");
 }
 
 #[test]

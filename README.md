@@ -5,8 +5,21 @@ runs `rm` with `-r`, `-R`, `-f` or a long form of them, when a path can become
 empty or the root because a variable or a command substitution in it is empty.
 The denial says how to rewrite the command.
 
-Rule: a recursive or forced `rm` whose target has an expansion that is not
-guarded with `:?`.
+Rule: a direct `rm` with `-r`, `-R`, `-f` or a long form (`--recursive`,
+`--force`) whose operand starts, after an opening quote, with an unguarded
+expansion, when:
+
+1. the expansion is a variable (`$X`, `${X}`, `${X:-y}`) and the next
+   character, after an optional closing quote, is `/`, or
+2. the expansion is a command substitution (`$(...)` or backticks).
+
+`${X:?}` is a guard: a value that is unset or empty is an error. The denial
+rewrites each unguarded variable of the operand to `${NAME:?}`. A command
+substitution cannot be rewritten, so the denial asks for a literal path.
+
+The rule comes from the text of Claude Code 2.1.325. Its check says that when
+`$X` is unset or empty, a target such as `$X/*` becomes `/*`, and that a target
+that cannot expand to the filesystem root is not checked.
 
 Deny:
 
@@ -29,6 +42,7 @@ command, so it is allowed. A path such as `/bin/rm` counts as `rm`.
 
 ## Not covered
 
+- `command rm`
 - `sudo rm`
 - `xargs rm`
 - `find -exec rm`

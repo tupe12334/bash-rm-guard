@@ -29,13 +29,13 @@ fn violation(call: Node, script: &str) -> Option<String> {
     }
 
     operands.into_iter().find_map(|operand| {
+        if !risky(operand, script) {
+            return None;
+        }
         let unguarded: Vec<Node> = expansions(operand)
             .into_iter()
             .filter(|node| !guarded(*node, script))
             .collect();
-        if unguarded.is_empty() {
-            return None;
-        }
         let command = &script[call.byte_range()];
         let path = &script[operand.byte_range()];
         Some(match rewrite(operand, &unguarded, script) {
@@ -71,6 +71,31 @@ fn split<'a>(args: &[Node<'a>], script: &str) -> (bool, Vec<Node<'a>>) {
         }
     }
     (forced, operands)
+}
+
+/// True when the operand starts with an unguarded command substitution, or with
+/// an unguarded variable that is followed by `/`. Claude Code 2.1.325 uses the
+/// same test: such a target becomes `/`, `/*` or a top-level path when empty.
+fn risky(operand: Node, script: &str) -> bool {
+    let quote = usize::from(script[operand.byte_range()].starts_with('"'));
+    let start = operand.start_byte() + quote;
+    let Some(lead) = expansions(operand)
+        .into_iter()
+        .find(|node| node.start_byte() == start)
+    else {
+        return false;
+    };
+    if guarded(lead, script) {
+        return false;
+    }
+    match lead.kind() {
+        "command_substitution" => true,
+        "simple_expansion" | "expansion" => {
+            let rest = &script[lead.end_byte()..];
+            rest.strip_prefix('"').unwrap_or(rest).starts_with('/')
+        }
+        _ => false,
+    }
 }
 
 /// The text of a word without quotes, or `None` when it has an expansion.
