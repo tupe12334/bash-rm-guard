@@ -25,7 +25,7 @@ echo 'rm -rf "$B/$d"'
 ```
 
 The text inside a quoted string, a heredoc body or a commit message is not a
-command, so it is allowed.
+command, so it is allowed. A path such as `/bin/rm` counts as `rm`.
 
 ## Not covered
 
