@@ -47,6 +47,11 @@ fn denies_a_command_that_is_not_valid_bash() {
 }
 
 #[test]
+fn allows_valid_bash_that_the_tree_reports_as_an_error() {
+    allowed("exec 3<>/dev/tcp/host/80; printf x >&3");
+}
+
+#[test]
 fn allows_valid_commands_with_heredocs_quotes_and_filters() {
     for command in [
         "bash /home/me/scripts/posted-fit.sh 1018",

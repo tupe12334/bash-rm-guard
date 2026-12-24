@@ -49,35 +49,38 @@ command, so it is allowed. A path such as `/bin/rm` counts as `rm`.
 - `bash -c '...'`
 - options hidden in an expansion, such as `rm $FLAGS "$x"`
 
-## Rule 2: a command the bash grammar cannot parse
+## Rule 2: a command bash cannot parse
 
 Claude Code asks for approval when it cannot parse a command. The hook denies
-such a command. The rule denies a command when the bash syntax tree has a
-syntax error anywhere. The smallest form:
+a command when both are true:
+
+1. the bash syntax tree from tree-sitter has a syntax error, and
+2. `bash --norc --noprofile -n` rejects the command. This runs no command.
+
+Some valid bash gives a tree-sitter error. Condition 2 lets that pass. The
+smallest denied form is a line that starts with `|` after a line break:
 
 ```sh
 a
 | b
 ```
 
-The denial says to put the lines in a script file and run it, or to pass
-values to `jq` with `--arg` and a single-quoted filter.
+`bash -n` also rejects the owner's case. Its cause is a line that starts with
+`|`, not the quotes. The denial says that bash cannot parse the command, so it
+would fail. It says to check it with `bash -n`. It says that a line cannot start
+with `|`: end the line before it with `|`, or put the lines in a script file.
 
-The signal is the tree-sitter error. The rule comes from the text of Claude
-Code 2.1.325, as the owner read it. It was not run against Claude Code. The
-`tests/unparsed.rs` checks 32 valid commands that must pass. A one-time scratch
-check parsed 150 commands from the tests of this repository and of
-`gh-pr-merge-hook`, plus 25 more. None of the 149 valid ones was denied. The
-one error was invalid bash.
+Rule 2 runs `bash` from `PATH` with `BASH_ENV` and `ENV` removed, and its
+output sent to null. If bash is missing, cannot start, or does not finish in 2
+seconds, the command is allowed. The check runs only when the tree has an error.
+In a test, `bash -n` did not run a `BASH_ENV` file, so the removal is a guard,
+not a proven need.
 
-Rule 1 allows a command it cannot parse. Rule 2 denies that command.
+The rule follows the text of Claude Code 2.1.325, as the owner read it. It was
+not run against Claude Code.
 
-## Behavior
-
-- A command that is not `Bash`, or that fails inside the hook, is allowed. The
-  hook exits 0 and prints nothing.
-- A command with a syntax error is denied by rule 2.
-- No options, no configuration.
+Rule 1 allows a command it cannot parse. Rule 2 denies a command that bash
+cannot parse either.
 
 ## Use
 

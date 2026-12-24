@@ -1,10 +1,15 @@
 //! Runs the release binary the way Claude Code runs a hook.
 
 use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-fn hook(payload: &[u8]) -> (i32, String) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_bash-rm-guard"))
+fn hook_with_env(payload: &[u8], env: &[(&str, &Path)]) -> (i32, String) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_bash-rm-guard"));
+    for (key, value) in env {
+        command.env(key, value);
+    }
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -18,7 +23,15 @@ fn hook(payload: &[u8]) -> (i32, String) {
     )
 }
 
+fn hook(payload: &[u8]) -> (i32, String) {
+    hook_with_env(payload, &[])
+}
+
 fn bash(command: &str) -> (i32, String) {
+    bash_with_env(command, &[])
+}
+
+fn bash_with_env(command: &str, env: &[(&str, &Path)]) -> (i32, String) {
     let event = serde_json::json!({
         "session_id": "s",
         "transcript_path": "/dev/null",
@@ -27,7 +40,15 @@ fn bash(command: &str) -> (i32, String) {
         "tool_name": "Bash",
         "tool_input": { "command": command },
     });
-    hook(event.to_string().as_bytes())
+    hook_with_env(event.to_string().as_bytes(), env)
+}
+
+/// A fresh, empty folder under the system temp folder.
+fn scratch_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("bash-rm-guard-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
 }
 
 #[test]
@@ -43,6 +64,35 @@ fn allows_a_guarded_rm_with_no_output() {
     let (code, out) = bash(r#"rm -rf "${B:?}/${d:?}""#);
     assert_eq!(code, 0);
     assert!(out.is_empty(), "{out}");
+}
+
+#[test]
+fn denies_a_command_bash_cannot_parse_with_a_reason() {
+    let (code, out) = bash("a\n| b");
+    assert_eq!(code, 0);
+    assert!(out.contains(r#""permissionDecision":"deny""#), "{out}");
+    assert!(out.contains("bash cannot parse this command"), "{out}");
+}
+
+#[test]
+fn allows_a_tree_error_when_bash_is_not_on_path() {
+    let empty = scratch_dir("no-bash");
+    let (code, out) = bash_with_env("a\n| b", &[("PATH", &empty)]);
+    assert_eq!(code, 0);
+    assert!(out.is_empty(), "{out}");
+    let _ = std::fs::remove_dir_all(&empty);
+}
+
+#[test]
+fn never_sources_bash_env_while_checking() {
+    let dir = scratch_dir("bash-env");
+    let marker = dir.join("marker");
+    let env_file = dir.join("env.sh");
+    std::fs::write(&env_file, format!("touch '{}'\n", marker.display())).unwrap();
+    let (code, _) = bash_with_env("a\n| b", &[("BASH_ENV", &env_file)]);
+    assert_eq!(code, 0);
+    assert!(!marker.exists(), "BASH_ENV ran during the check");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
