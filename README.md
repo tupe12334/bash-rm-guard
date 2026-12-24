@@ -48,12 +48,35 @@ command, so it is allowed. A path such as `/bin/rm` counts as `rm`.
 - `find -exec rm`
 - `bash -c '...'`
 - options hidden in an expansion, such as `rm $FLAGS "$x"`
-- a command that the bash grammar cannot parse (it is allowed)
+
+## Rule 2: a command the bash grammar cannot parse
+
+Claude Code asks for approval when it cannot parse a command. The hook denies
+such a command. The rule denies a command when the bash syntax tree has a
+syntax error anywhere. The smallest form:
+
+```sh
+a
+| b
+```
+
+The denial says to put the lines in a script file and run it, or to pass
+values to `jq` with `--arg` and a single-quoted filter.
+
+The signal is the tree-sitter error. The rule comes from the text of Claude
+Code 2.1.325, as the owner read it. It was not run against Claude Code. The
+`tests/unparsed.rs` checks 32 valid commands that must pass. A one-time scratch
+check parsed 150 commands from the tests of this repository and of
+`gh-pr-merge-hook`, plus 25 more. None of the 149 valid ones was denied. The
+one error was invalid bash.
+
+Rule 1 allows a command it cannot parse. Rule 2 denies that command.
 
 ## Behavior
 
-- A command that is not `Bash`, cannot be parsed, or fails inside the hook is
-  allowed. The hook exits 0 and prints nothing.
+- A command that is not `Bash`, or that fails inside the hook, is allowed. The
+  hook exits 0 and prints nothing.
+- A command with a syntax error is denied by rule 2.
 - No options, no configuration.
 
 ## Use
