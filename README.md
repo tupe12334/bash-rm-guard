@@ -1,12 +1,11 @@
 # bash-rm-guard
 
 A Claude Code `PreToolUse` hook for the `Bash` tool. It denies a command that
-runs `rm` with `-r`, `-R`, `-f` or a long form of them, when a path can become
+runs `rm`, with or without options, when a path can become
 empty or the root because a variable or a command substitution in it is empty.
 The denial says how to rewrite the command.
 
-Rule: a direct `rm` with `-r`, `-R`, `-f` or a long form (`--recursive`,
-`--force`) whose operand starts, after an opening quote, with an unguarded
+Rule: a direct `rm` whose operand starts, after an opening quote, with an unguarded
 expansion, when:
 
 1. the expansion is a variable (`$X`, `${X}`, `${X:-y}`) and the next
@@ -14,7 +13,8 @@ expansion, when:
 2. the expansion is a command substitution (`$(...)` or backticks).
 
 `${X:?}` is a guard: a value that is unset or empty is an error. The denial
-rewrites each unguarded variable of the operand to `${NAME:?}`. A command
+rewrites each unguarded variable of the operand to `${NAME:?}`, in quotes when
+the variable had none. A command
 substitution cannot be rewritten, so the denial asks for a literal path.
 
 The rule comes from the text of Claude Code 2.1.325. Its check says that when
@@ -27,6 +27,7 @@ Deny:
 for d in a b; do [ -d "$B/$d" ] && rm -rf "$B/$d"; done
 rm -rf "$HOME/.cache/x/y"
 rm -rf "$(dirname $(find /var/folders -name r | head -1))"
+rm $sha/$s-$w.png
 ```
 
 Allow:
@@ -47,7 +48,6 @@ command, so it is allowed. A path such as `/bin/rm` counts as `rm`.
 - `xargs rm`
 - `find -exec rm`
 - `bash -c '...'`
-- options hidden in an expansion, such as `rm $FLAGS "$x"`
 
 ## Rule 2: forms that ask for approval
 

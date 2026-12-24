@@ -158,10 +158,25 @@ fn allows_a_literal_absolute_path() {
 }
 
 #[test]
-fn allows_a_non_forced_rm() {
-    allowed(r#"rm "$B/$d""#);
-    allowed(r#"rm -- "$B/$d""#);
-    allowed(r#"rm -i "$B/$d""#);
+fn denies_a_non_forced_rm() {
+    denied(r#"rm "$B/$d""#);
+    denied(r#"rm -- "$B/$d""#);
+    denied(r#"rm -i "$B/$d""#);
+}
+
+#[test]
+fn quotes_each_unquoted_variable_in_the_rewrite() {
+    assert_eq!(
+        denied("rm $sha/$s-$w.png"),
+        r#"Dangerous rm operation on possibly-empty variable path: $sha/$s-$w.png in `rm $sha/$s-$w.png` (rewrite it as "${sha:?}"/"${s:?}"-"${w:?}".png or use a literal path)."#
+    );
+}
+
+#[test]
+fn checks_words_that_the_grammar_splits() {
+    denied(r#"rm -rf "$a/$s-1""#);
+    denied("rm $a/$b");
+    allowed(r#"rm -rf "${a:?}"/"${s:?}"-x"#);
 }
 
 #[test]
