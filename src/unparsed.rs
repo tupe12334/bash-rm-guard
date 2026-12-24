@@ -15,14 +15,48 @@ const MESSAGE: &str = "Command not parsed: bash cannot parse this command, so it
 /// How long `bash -n` may run before the command is let through.
 const LIMIT: Duration = Duration::from_secs(2);
 
-/// The denial message when the tree has an error and bash rejects the command, or `None`.
-/// The tree alone is not enough: some valid bash gives a tree error.
+const SHAPE_MESSAGE: &str = "Command not checked: a command substitution runs a subshell after \
+    `||` or `&&`, and the approval check asks for it. Put the lines in a script file and run it, \
+    or split the command.";
+
+/// The denial message for a command that Claude Code asks about, or `None`.
+/// Two forms are denied: a command substitution whose list holds a subshell (seen
+/// in the owner's prompts), and a command that the tree and `bash -n` both reject.
 pub(crate) fn check(script: &str) -> Option<String> {
     let tree = shell::tree(script)?;
+    if has_subshell_list_in_substitution(&tree) {
+        return Some(SHAPE_MESSAGE.to_owned());
+    }
     if !tree.root_node().has_error() {
         return None;
     }
     rejected_by_bash(script).then(|| MESSAGE.to_owned())
+}
+
+/// True when a `command_substitution` holds a `list` (`||` or `&&`) with a `subshell` in it.
+fn has_subshell_list_in_substitution(tree: &tree_sitter::Tree) -> bool {
+    let mut stack = vec![tree.root_node()];
+    while let Some(node) = stack.pop() {
+        if node.kind() == "command_substitution" {
+            let mut cursor = node.walk();
+            let lists: Vec<_> = node
+                .named_children(&mut cursor)
+                .filter(|child| child.kind() == "list")
+                .collect();
+            for list in lists {
+                let mut inner = list.walk();
+                if list
+                    .named_children(&mut inner)
+                    .any(|child| child.kind() == "subshell")
+                {
+                    return true;
+                }
+            }
+        }
+        let mut cursor = node.walk();
+        stack.extend(node.children(&mut cursor));
+    }
+    false
 }
 
 /// True only when `bash -n` ran, exited nonzero, and finished within `LIMIT`.

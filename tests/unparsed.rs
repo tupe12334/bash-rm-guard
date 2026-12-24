@@ -47,6 +47,21 @@ fn denies_a_command_that_is_not_valid_bash() {
 }
 
 #[test]
+fn denies_a_substitution_with_a_subshell_after_or() {
+    denied("echo $(true || (date +%s))");
+    denied("echo $(( $(true || (date +%s | true)) + 600 ))");
+    denied("echo $(cat /dev/null 2>/dev/null || (date +%s | tee /dev/null))");
+}
+
+#[test]
+fn allows_substitutions_without_a_subshell_list() {
+    allowed("echo $(true || date +%s)");
+    allowed("echo $( (date +%s) )");
+    allowed("echo $(( (1 + 2) * 3 ))");
+    allowed("echo $(( $(date +%s) + 600 ))");
+}
+
+#[test]
 fn allows_valid_bash_that_the_tree_reports_as_an_error() {
     allowed("exec 3<>/dev/tcp/host/80; printf x >&3");
 }

@@ -49,38 +49,46 @@ command, so it is allowed. A path such as `/bin/rm` counts as `rm`.
 - `bash -c '...'`
 - options hidden in an expansion, such as `rm $FLAGS "$x"`
 
-## Rule 2: a command bash cannot parse
+## Rule 2: forms that ask for approval
 
-Claude Code asks for approval when it cannot parse a command. The hook denies
-a command when both are true:
+Claude Code asks for approval for some commands. Rule 2 denies two forms:
 
-1. the bash syntax tree from tree-sitter has a syntax error, and
-2. `bash --norc --noprofile -n` rejects the command. This runs no command.
-
-Some valid bash gives a tree-sitter error. Condition 2 lets that pass. The
-smallest denied form is a line that starts with `|` after a line break:
+1. A command substitution whose body is a list (`||` or `&&`) that holds a
+   subshell. Example: `echo $(true || (date +%s))`. This is valid bash. It was
+   found by headless probes of Claude Code 2.1.325 and by the owner's prompts.
+2. A command that the tree-sitter bash grammar rejects with a syntax error, and
+   that `bash --norc --noprofile -n` also rejects. The smallest such form is a
+   line that starts with `|` after a line break:
 
 ```sh
 a
 | b
 ```
 
-`bash -n` also rejects the owner's case. Its cause is a line that starts with
-`|`, not the quotes. The denial says that bash cannot parse the command, so it
-would fail. It says to check it with `bash -n`. It says that a line cannot start
-with `|`: end the line before it with `|`, or put the lines in a script file.
+The message for form 2 says that bash cannot parse the command, so it would
+fail. It says to check it with `bash -n`, and that a line cannot start with `|`.
+The message for form 1 says that a command substitution runs a subshell after
+`||` or `&&`, and to put the lines in a script file or split the command.
 
-Rule 2 runs `bash` from `PATH` with `BASH_ENV` and `ENV` removed, and its
-output sent to null. If bash is missing, cannot start, or does not finish in 2
-seconds, the command is allowed. The check runs only when the tree has an error.
-In a test, `bash -n` did not run a `BASH_ENV` file, so the removal is a guard,
-not a proven need.
+The bash check runs `bash` from `PATH` with `BASH_ENV` and `ENV` removed, and
+its output sent to null. If bash is missing, cannot start, or does not finish in
+2 seconds, the command is allowed. In a test, `bash -n` did not run a `BASH_ENV`
+file, so the removal is a guard, not a proven need.
 
-The rule follows the text of Claude Code 2.1.325, as the owner read it. It was
-not run against Claude Code.
+Evidence for form 1 came from 20 headless sessions. Candidate 4 gave the
+approval phrase twice. Candidate 15 gave it once in two runs. Candidate 3 has
+the same tree shape but gave a different refusal, so it is not counted. The
+headless model paraphrases refusals, so this evidence is weak.
 
-Rule 1 allows a command it cannot parse. Rule 2 denies a command that bash
-cannot parse either.
+Rule 1 allows a command it cannot parse. Rule 2 denies some of those.
+
+## Behavior
+
+- A command that is not `Bash`, or that fails inside the hook, is allowed. The
+  hook exits 0 and prints nothing.
+- Rule 2 denies a command substitution with a subshell after `||` or `&&`, and a
+  command that the tree and `bash -n` both reject.
+- No options, no configuration.
 
 ## Use
 
