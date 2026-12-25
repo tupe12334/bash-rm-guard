@@ -159,3 +159,36 @@ fn lets_bad_input_through() {
     assert_eq!(code, 0);
     assert!(out.is_empty(), "{out}");
 }
+
+/// Sends a Bash event with `cwd` set, or without the key when `cwd` is `None`.
+fn bash_in(command: &str, cwd: Option<&str>) -> (i32, String) {
+    let mut event = serde_json::json!({
+        "session_id": "s",
+        "transcript_path": "/dev/null",
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "tool_input": { "command": command },
+    });
+    if let Some(cwd) = cwd {
+        event["cwd"] = serde_json::Value::from(cwd);
+    }
+    hook(event.to_string().as_bytes())
+}
+
+#[test]
+fn denies_an_rm_of_the_working_directory_ancestor_from_the_event_cwd() {
+    let (code, out) = bash_in(
+        "rm -rf /home/u/.cache/public-post-brew/try.WWYY",
+        Some("/home/u/.cache/public-post-brew/try.WWYY/rein/examples"),
+    );
+    assert_eq!(code, 0);
+    assert!(out.contains(r#""permissionDecision":"deny""#), "{out}");
+    assert!(out.contains("working directory or its ancestor"), "{out}");
+}
+
+#[test]
+fn allows_the_same_rm_when_the_event_has_no_cwd() {
+    let (code, out) = bash_in("rm -rf .", None);
+    assert_eq!(code, 0);
+    assert!(out.is_empty(), "{out}");
+}

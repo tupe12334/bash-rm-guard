@@ -53,7 +53,7 @@ fn violation(call: Node, script: &str) -> Option<String> {
 /// The words that are not options. A word with an expansion is never an option.
 /// The grammar can split one word into adjacent argument nodes, so touching
 /// nodes are joined again.
-fn operands<'a>(args: &[Node<'a>], script: &str) -> Vec<Vec<Node<'a>>> {
+pub(crate) fn operands<'a>(args: &[Node<'a>], script: &str) -> Vec<Vec<Node<'a>>> {
     let mut words: Vec<Vec<Node<'a>>> = Vec::new();
     for arg in args {
         match words.last_mut().filter(|word| {
@@ -103,7 +103,7 @@ fn risky(operand: &[Node], script: &str) -> bool {
 }
 
 /// The text of a word without quotes, or `None` when it has an expansion.
-fn literal(word: &[Node], script: &str) -> Option<String> {
+pub(crate) fn literal(word: &[Node], script: &str) -> Option<String> {
     if !expansions(word, script).is_empty() {
         return None;
     }
@@ -116,11 +116,11 @@ fn literal(word: &[Node], script: &str) -> Option<String> {
 }
 
 /// The bytes from the start of the first node to the end of the last node.
-fn span(word: &[Node]) -> Range<usize> {
+pub(crate) fn span(word: &[Node]) -> Range<usize> {
     word[0].start_byte()..word[word.len() - 1].end_byte()
 }
 
-fn basename(word: &str) -> &str {
+pub(crate) fn basename(word: &str) -> &str {
     word.rsplit('/').next().unwrap_or(word)
 }
 
