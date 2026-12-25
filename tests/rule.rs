@@ -207,3 +207,12 @@ fn allows_forms_that_are_not_covered() {
 fn allows_a_command_that_cannot_be_parsed() {
     allowed(r#"rm -rf "$x" )("#);
 }
+
+#[test]
+fn denies_a_glob_under_a_variable_at_the_end_of_a_long_command() {
+    let message = denied(
+        r#"S=/tmp/x; ssh a@b 'echo ok'; timeout 4 bash -c '</dev/tcp/1.2.3.4/1' 2>/dev/null || echo "closed"; rm -rf $S/prow $S/caddy_* $S/*.log"#,
+    );
+    assert!(message.contains(r#""${S:?}"/prow"#), "{message}");
+    denied("rm -rf $S/*.log");
+}
