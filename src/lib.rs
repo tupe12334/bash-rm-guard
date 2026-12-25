@@ -84,9 +84,7 @@ fn quiet_catch<T>(check: impl FnOnce() -> T) -> Result<T, Error> {
 mod tests {
     #[test]
     fn a_panic_becomes_an_error_with_its_text() {
-        let error = super::quiet_catch(|| panic!("boom"))
-            .map(|()| ())
-            .unwrap_err();
+        let error = super::quiet_catch::<()>(|| panic!("boom")).unwrap_err();
         assert!(error.to_string().starts_with("a check panicked (boom)"));
     }
 }
