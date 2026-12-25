@@ -45,6 +45,16 @@ regard for quotes. So the hook denies a part that starts with `rm` and names a
 path such as `$X/*`, also in a quoted string or a commit message. Heredoc bodies
 are left out.
 
+Rule 3: an `rm` or `rmdir` whose literal target is the working directory of the
+hook event, or an ancestor of it, is denied. A relative target such as `.`, `..`
+or `./x` is resolved lexically, and a leading unquoted `~` becomes `HOME`. A
+literal `cd` earlier in the same command moves the directory for later
+commands, and a `cd` in a subshell is tracked too. A word with an expansion or a
+glob is not checked. The denial says to run `cd <parent of the target>` alone
+as its own Bash call, then the `rm` in a second call, or to leave the directory
+in place if the `rm` is denied again. Without a `cwd` in the event, rule 3 does
+not deny. The forms under Not covered also apply to rule 3.
+
 ## Not covered
 
 The first two below are covered only for a path such as `$X/*`.
@@ -89,8 +99,9 @@ Rule 1 allows a command it cannot parse. Rule 2 denies some of those.
 
 ## Behavior
 
-- A command that is not `Bash`, or that fails inside the hook, is allowed. The
-  hook exits 0 and prints nothing.
+- A command that is not `Bash` is allowed. The hook exits 0 and prints nothing.
+- A command that a check fails on, such as a panic or a `bash -n` that cannot
+  run, is not blocked. The hook says so on stderr and exits 1.
 - Rule 2 denies a command substitution with a subshell after `||` or `&&`, and a
   command that the tree and `bash -n` both reject.
 - No options, no configuration.

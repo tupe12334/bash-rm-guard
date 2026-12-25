@@ -2,18 +2,20 @@
 
 use tree_sitter::{Node, Parser, Tree};
 
-/// Parse `script`, with or without syntax errors. `None` only when the parser fails.
-pub(crate) fn tree(script: &str) -> Option<Tree> {
+use crate::Error;
+
+/// Parse `script`, with or without syntax errors.
+pub(crate) fn tree(script: &str) -> Result<Tree, Error> {
     let mut parser = Parser::new();
     parser
         .set_language(&tree_sitter_bash::LANGUAGE.into())
-        .ok()?;
-    parser.parse(script, None)
+        .map_err(|_| Error::Parser)?;
+    parser.parse(script, None).ok_or(Error::Parser)
 }
 
 /// Parse `script`. `None` when the grammar finds a syntax error.
 pub(crate) fn parse(script: &str) -> Option<Tree> {
-    let tree = tree(script)?;
+    let tree = tree(script).ok()?;
     (!tree.root_node().has_error()).then_some(tree)
 }
 
