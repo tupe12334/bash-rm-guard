@@ -1,5 +1,7 @@
-//! The only rule: a recursive or forced `rm` whose target can become empty or
+//! Rule 1: an `rm` whose target can become empty or
 //! the root, because a variable or a command substitution in it is empty.
+
+use std::ops::Range;
 
 use tree_sitter::Node;
 
@@ -15,7 +17,7 @@ pub(crate) fn check(script: &str) -> Option<String> {
 
 fn violation(call: Node, script: &str) -> Option<String> {
     let name = call.child_by_field_name("name")?;
-    if basename(&literal(name, script)?) != "rm" {
+    if basename(&literal(&[name], script)?) != "rm" {
         return None;
     }
 
@@ -23,22 +25,19 @@ fn violation(call: Node, script: &str) -> Option<String> {
     let args: Vec<Node> = call
         .children_by_field_name("argument", &mut cursor)
         .collect();
-    let (forced, operands) = split(&args, script);
-    if !forced {
-        return None;
-    }
+    let operands = operands(&args, script);
 
     operands.into_iter().find_map(|operand| {
-        if !risky(operand, script) {
+        if !risky(&operand, script) {
             return None;
         }
-        let unguarded: Vec<Node> = expansions(operand)
+        let unguarded: Vec<Node> = expansions(&operand, script)
             .into_iter()
             .filter(|node| !guarded(*node, script))
             .collect();
         let command = &script[call.byte_range()];
-        let path = &script[operand.byte_range()];
-        Some(match rewrite(operand, &unguarded, script) {
+        let path = &script[span(&operand)];
+        Some(match rewrite(&operand, &unguarded, script) {
             Some(fixed) => format!(
                 "Dangerous rm operation on possibly-empty variable path: {path} in `{command}` \
                  (rewrite it as {fixed} or use a literal path)."
@@ -51,35 +50,40 @@ fn violation(call: Node, script: &str) -> Option<String> {
     })
 }
 
-/// Whether `rm` has `-r`, `-R`, `-f`, `--recursive` or `--force`, and its
-/// operands. A word with an expansion is never an option.
-fn split<'a>(args: &[Node<'a>], script: &str) -> (bool, Vec<Node<'a>>) {
-    let mut forced = false;
-    let mut ended = false;
-    let mut operands = Vec::new();
+/// The words that are not options. A word with an expansion is never an option.
+/// The grammar can split one word into adjacent argument nodes, so touching
+/// nodes are joined again.
+fn operands<'a>(args: &[Node<'a>], script: &str) -> Vec<Vec<Node<'a>>> {
+    let mut words: Vec<Vec<Node<'a>>> = Vec::new();
     for arg in args {
-        let text = literal(*arg, script);
-        match text.as_deref() {
-            Some("--") if !ended => ended = true,
-            Some(text) if !ended && text.starts_with("--") => {
-                forced |= matches!(text, "--recursive" | "--force");
-            }
-            Some(text) if !ended && text.len() > 1 && text.starts_with('-') => {
-                forced |= text[1..].chars().any(|c| matches!(c, 'r' | 'R' | 'f'));
-            }
-            _ => operands.push(*arg),
+        match words.last_mut().filter(|word| {
+            word.last()
+                .is_some_and(|prev| prev.end_byte() == arg.start_byte())
+        }) {
+            Some(word) => word.push(*arg),
+            None => words.push(vec![*arg]),
         }
     }
-    (forced, operands)
+    let mut ended = false;
+    let mut operands = Vec::new();
+    for word in words {
+        match literal(&word, script).as_deref() {
+            Some("--") if !ended => ended = true,
+            Some(text) if !ended && text.len() > 1 && text.starts_with('-') => {}
+            _ => operands.push(word),
+        }
+    }
+    operands
 }
 
 /// True when the operand starts with an unguarded command substitution, or with
 /// an unguarded variable that is followed by `/`. Claude Code 2.1.325 uses the
 /// same test: such a target becomes `/`, `/*` or a top-level path when empty.
-fn risky(operand: Node, script: &str) -> bool {
-    let quote = usize::from(script[operand.byte_range()].starts_with('"'));
-    let start = operand.start_byte() + quote;
-    let Some(lead) = expansions(operand)
+fn risky(operand: &[Node], script: &str) -> bool {
+    let start = span(operand).start;
+    let quote = usize::from(script[start..].starts_with('"'));
+    let start = start + quote;
+    let Some(lead) = expansions(operand, script)
         .into_iter()
         .find(|node| node.start_byte() == start)
     else {
@@ -90,8 +94,8 @@ fn risky(operand: Node, script: &str) -> bool {
     }
     match lead.kind() {
         "command_substitution" => true,
-        "simple_expansion" | "expansion" => {
-            let rest = &script[lead.end_byte()..];
+        "simple_expansion" | "expansion" | "$" => {
+            let rest = &script[variable_end(lead, script)..];
             rest.strip_prefix('"').unwrap_or(rest).starts_with('/')
         }
         _ => false,
@@ -99,32 +103,38 @@ fn risky(operand: Node, script: &str) -> bool {
 }
 
 /// The text of a word without quotes, or `None` when it has an expansion.
-fn literal(node: Node, script: &str) -> Option<String> {
-    if !expansions(node).is_empty() {
+fn literal(word: &[Node], script: &str) -> Option<String> {
+    if !expansions(word, script).is_empty() {
         return None;
     }
     Some(
-        script[node.byte_range()]
+        script[span(word)]
             .chars()
             .filter(|c| !matches!(c, '"' | '\'' | '\\'))
             .collect(),
     )
 }
 
+/// The bytes from the start of the first node to the end of the last node.
+fn span(word: &[Node]) -> Range<usize> {
+    word[0].start_byte()..word[word.len() - 1].end_byte()
+}
+
 fn basename(word: &str) -> &str {
     word.rsplit('/').next().unwrap_or(word)
 }
 
-/// The expansion and substitution nodes in `node`, in source order. It does
+/// The expansion and substitution nodes in `nodes`, in source order. It does
 /// not look inside one of them.
-fn expansions(node: Node) -> Vec<Node> {
+fn expansions<'t>(nodes: &[Node<'t>], script: &str) -> Vec<Node<'t>> {
     let mut found = Vec::new();
-    let mut stack = vec![node];
+    let mut stack: Vec<Node<'t>> = nodes.iter().rev().copied().collect();
     while let Some(current) = stack.pop() {
         match current.kind() {
             "simple_expansion" | "expansion" | "command_substitution" | "arithmetic_expansion" => {
                 found.push(current)
             }
+            "$" if !identifier(&script[current.end_byte()..]).is_empty() => found.push(current),
             _ => {
                 let mut cursor = current.walk();
                 let children: Vec<Node> = current.children(&mut cursor).collect();
@@ -133,6 +143,15 @@ fn expansions(node: Node) -> Vec<Node> {
         }
     }
     found
+}
+
+/// The end of a variable node. A bare `$` that the grammar split from its
+/// name ends after that name.
+fn variable_end(node: Node, script: &str) -> usize {
+    match node.kind() {
+        "$" => node.end_byte() + identifier(&script[node.end_byte()..]).len(),
+        _ => node.end_byte(),
+    }
 }
 
 /// True for `${NAME:?...}`. The `:?` makes an empty value an error.
@@ -146,7 +165,7 @@ fn guarded(node: Node, script: &str) -> bool {
 }
 
 /// The leading run of letters, digits and underscores.
-fn identifier(text: &str) -> &str {
+pub(crate) fn identifier(text: &str) -> &str {
     let end = text
         .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
         .unwrap_or(text.len());
@@ -154,14 +173,16 @@ fn identifier(text: &str) -> &str {
 }
 
 /// The operand with each unguarded expansion made `${NAME:?}`. `None` when an
-/// expansion has no name, such as a command substitution.
-fn rewrite(operand: Node, unguarded: &[Node], script: &str) -> Option<String> {
+/// expansion has no name, such as a command substitution. An unquoted expansion
+/// gets quotes, as in the Claude Code message.
+fn rewrite(operand: &[Node], unguarded: &[Node], script: &str) -> Option<String> {
     let mut out = String::new();
-    let mut at = operand.start_byte();
+    let mut at = span(operand).start;
     for node in unguarded {
-        let text = &script[node.byte_range()];
+        let end = variable_end(*node, script);
+        let text = &script[node.start_byte()..end];
         let name = match node.kind() {
-            "simple_expansion" => text.strip_prefix('$')?,
+            "simple_expansion" | "$" => text.strip_prefix('$')?,
             "expansion" => identifier(text.strip_prefix("${")?),
             _ => return None,
         };
@@ -169,9 +190,13 @@ fn rewrite(operand: Node, unguarded: &[Node], script: &str) -> Option<String> {
             return None;
         }
         out.push_str(&script[at..node.start_byte()]);
-        out.push_str(&format!("${{{name}:?}}"));
-        at = node.end_byte();
+        let quoted = node
+            .parent()
+            .is_some_and(|parent| parent.kind() == "string");
+        let quote = if quoted { "" } else { "\"" };
+        out.push_str(&format!("{quote}${{{name}:?}}{quote}"));
+        at = end;
     }
-    out.push_str(&script[at..operand.end_byte()]);
+    out.push_str(&script[at..span(operand).end]);
     Some(out)
 }

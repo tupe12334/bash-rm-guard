@@ -1,10 +1,16 @@
 //! Runs the release binary the way Claude Code runs a hook.
 
 use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-fn hook(payload: &[u8]) -> (i32, String) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_bash-rm-guard"))
+fn hook_with_env(payload: &[u8], env: &[(&str, &Path)]) -> (i32, String) {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_bash-rm-guard"));
+    for (key, value) in env {
+        command.env(key, value);
+    }
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -18,7 +24,15 @@ fn hook(payload: &[u8]) -> (i32, String) {
     )
 }
 
+fn hook(payload: &[u8]) -> (i32, String) {
+    hook_with_env(payload, &[])
+}
+
 fn bash(command: &str) -> (i32, String) {
+    bash_with_env(command, &[])
+}
+
+fn bash_with_env(command: &str, env: &[(&str, &Path)]) -> (i32, String) {
     let event = serde_json::json!({
         "session_id": "s",
         "transcript_path": "/dev/null",
@@ -27,7 +41,15 @@ fn bash(command: &str) -> (i32, String) {
         "tool_name": "Bash",
         "tool_input": { "command": command },
     });
-    hook(event.to_string().as_bytes())
+    hook_with_env(event.to_string().as_bytes(), env)
+}
+
+/// A fresh, empty folder under the system temp folder.
+fn scratch_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("bash-rm-guard-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
 }
 
 #[test]
@@ -43,6 +65,80 @@ fn allows_a_guarded_rm_with_no_output() {
     let (code, out) = bash(r#"rm -rf "${B:?}/${d:?}""#);
     assert_eq!(code, 0);
     assert!(out.is_empty(), "{out}");
+}
+
+#[test]
+fn denies_a_command_bash_cannot_parse_with_a_reason() {
+    let (code, out) = bash("a\n| b");
+    assert_eq!(code, 0);
+    assert!(out.contains(r#""permissionDecision":"deny""#), "{out}");
+    assert!(out.contains("bash cannot parse this command"), "{out}");
+}
+
+#[test]
+fn allows_a_tree_error_when_bash_is_not_on_path() {
+    let empty = scratch_dir("no-bash");
+    let (code, out) = bash_with_env("a\n| b", &[("PATH", &empty)]);
+    assert_eq!(code, 0);
+    assert!(out.is_empty(), "{out}");
+    let _ = std::fs::remove_dir_all(&empty);
+}
+
+#[test]
+fn never_sources_bash_env_while_checking() {
+    let dir = scratch_dir("bash-env");
+    let marker = dir.join("marker");
+    let env_file = dir.join("env.sh");
+    std::fs::write(&env_file, format!("touch '{}'\n", marker.display())).unwrap();
+    let (code, _) = bash_with_env("a\n| b", &[("BASH_ENV", &env_file)]);
+    assert_eq!(code, 0);
+    assert!(!marker.exists(), "BASH_ENV ran during the check");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A folder with a fake bash that reports `version` and accepts, and a fake zsh that rejects.
+fn fake_shells(name: &str, version: &str) -> PathBuf {
+    let dir = scratch_dir(name);
+    let bash_body =
+        format!(r#"[ "$1" = --version ] && echo "GNU bash, version {version}(1)-release"; exit 0"#);
+    fake_tool(&dir, "bash", &bash_body);
+    fake_tool(&dir, "zsh", "exit 1");
+    dir
+}
+
+/// A PATH with `dir` first, so the hook finds the fake tools before the real ones.
+fn path_first(dir: &Path) -> PathBuf {
+    PathBuf::from(format!(
+        "{}:{}",
+        dir.display(),
+        std::env::var("PATH").unwrap_or_default()
+    ))
+}
+
+fn fake_tool(dir: &Path, name: &str, body: &str) {
+    let path = dir.join(name);
+    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn denies_what_zsh_rejects_when_bash_is_older_than_4() {
+    let dir = fake_shells("old-bash", "3.2.57");
+    let path = path_first(&dir);
+    let (code, out) = bash_with_env("a\n| b", &[("PATH", &path)]);
+    assert_eq!(code, 0);
+    assert!(out.contains(r#""permissionDecision":"deny""#), "{out}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ignores_what_zsh_rejects_when_bash_is_4_or_newer() {
+    let dir = fake_shells("new-bash", "5.2.15");
+    let path = path_first(&dir);
+    let (code, out) = bash_with_env("a\n| b", &[("PATH", &path)]);
+    assert_eq!(code, 0);
+    assert!(out.is_empty(), "{out}");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]

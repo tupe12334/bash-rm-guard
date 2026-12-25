@@ -158,10 +158,25 @@ fn allows_a_literal_absolute_path() {
 }
 
 #[test]
-fn allows_a_non_forced_rm() {
-    allowed(r#"rm "$B/$d""#);
-    allowed(r#"rm -- "$B/$d""#);
-    allowed(r#"rm -i "$B/$d""#);
+fn denies_a_non_forced_rm() {
+    denied(r#"rm "$B/$d""#);
+    denied(r#"rm -- "$B/$d""#);
+    denied(r#"rm -i "$B/$d""#);
+}
+
+#[test]
+fn quotes_each_unquoted_variable_in_the_rewrite() {
+    assert_eq!(
+        denied("rm $sha/$s-$w.png"),
+        r#"Dangerous rm operation on possibly-empty variable path: $sha/$s-$w.png in `rm $sha/$s-$w.png` (rewrite it as "${sha:?}"/"${s:?}"-"${w:?}".png or use a literal path)."#
+    );
+}
+
+#[test]
+fn checks_words_that_the_grammar_splits() {
+    denied(r#"rm -rf "$a/$s-1""#);
+    denied("rm $a/$b");
+    allowed(r#"rm -rf "${a:?}"/"${s:?}"-x"#);
 }
 
 #[test]
@@ -182,7 +197,6 @@ fn allows_a_command_that_is_not_rm() {
 
 #[test]
 fn allows_forms_that_are_not_covered() {
-    allowed(r#"sudo rm -rf "$B/$d""#);
     allowed(r#"printf x | xargs rm -rf "$B""#);
     allowed(r#"find . -exec rm -rf "$B/{}" ;"#);
     allowed(r#"bash -c 'rm -rf "$B/$d"'"#);
@@ -191,4 +205,13 @@ fn allows_forms_that_are_not_covered() {
 #[test]
 fn allows_a_command_that_cannot_be_parsed() {
     allowed(r#"rm -rf "$x" )("#);
+}
+
+#[test]
+fn denies_a_glob_under_a_variable_at_the_end_of_a_long_command() {
+    let message = denied(
+        r#"S=/tmp/x; ssh a@b 'echo ok'; timeout 4 bash -c '</dev/tcp/1.2.3.4/1' 2>/dev/null || echo "closed"; rm -rf $S/prow $S/caddy_* $S/*.log"#,
+    );
+    assert!(message.contains(r#""${S:?}"/prow"#), "{message}");
+    denied("rm -rf $S/*.log");
 }

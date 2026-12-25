@@ -1,12 +1,11 @@
 # bash-rm-guard
 
 A Claude Code `PreToolUse` hook for the `Bash` tool. It denies a command that
-runs `rm` with `-r`, `-R`, `-f` or a long form of them, when a path can become
+runs `rm`, with or without options, when a path can become
 empty or the root because a variable or a command substitution in it is empty.
 The denial says how to rewrite the command.
 
-Rule: a direct `rm` with `-r`, `-R`, `-f` or a long form (`--recursive`,
-`--force`) whose operand starts, after an opening quote, with an unguarded
+Rule: a direct `rm` whose operand starts, after an opening quote, with an unguarded
 expansion, when:
 
 1. the expansion is a variable (`$X`, `${X}`, `${X:-y}`) and the next
@@ -14,7 +13,8 @@ expansion, when:
 2. the expansion is a command substitution (`$(...)` or backticks).
 
 `${X:?}` is a guard: a value that is unset or empty is an error. The denial
-rewrites each unguarded variable of the operand to `${NAME:?}`. A command
+rewrites each unguarded variable of the operand to `${NAME:?}`, in quotes when
+the variable had none. A command
 substitution cannot be rewritten, so the denial asks for a literal path.
 
 The rule comes from the text of Claude Code 2.1.325. Its check says that when
@@ -27,6 +27,7 @@ Deny:
 for d in a b; do [ -d "$B/$d" ] && rm -rf "$B/$d"; done
 rm -rf "$HOME/.cache/x/y"
 rm -rf "$(dirname $(find /var/folders -name r | head -1))"
+rm $sha/$s-$w.png
 ```
 
 Allow:
@@ -37,23 +38,61 @@ rm -rf /home/me/.cache/x/y
 echo 'rm -rf "$B/$d"'
 ```
 
-The text inside a quoted string, a heredoc body or a commit message is not a
-command, so it is allowed. A path such as `/bin/rm` counts as `rm`.
+A path such as `/bin/rm` counts as `rm`.
+
+Claude Code also splits the raw command at `;`, `|`, `&` and line breaks, with no
+regard for quotes. So the hook denies a part that starts with `rm` and names a
+path such as `$X/*`, also in a quoted string or a commit message. Heredoc bodies
+are left out.
 
 ## Not covered
 
-- `command rm`
-- `sudo rm`
+The first two below are covered only for a path such as `$X/*`.
+
+- `command rm` and `sudo rm`
 - `xargs rm`
 - `find -exec rm`
 - `bash -c '...'`
-- options hidden in an expansion, such as `rm $FLAGS "$x"`
-- a command that the bash grammar cannot parse (it is allowed)
+
+## Rule 2: forms that ask for approval
+
+Claude Code asks for approval for some commands. Rule 2 denies two forms:
+
+1. A command substitution whose body is a list (`||` or `&&`) that holds a
+   subshell. Example: `echo $(true || (date +%s))`. This is valid bash. It was
+   found by headless probes of Claude Code 2.1.325 and by the owner's prompts.
+2. A command that the tree-sitter bash grammar rejects with a syntax error, and
+   that `bash --norc --noprofile -n` also rejects. The smallest such form is a
+   line that starts with `|` after a line break:
+
+```sh
+a
+| b
+```
+
+The message for form 2 says that bash cannot parse the command, so it would
+fail. It says to check it with `bash -n`, and that a line cannot start with `|`.
+The message for form 1 says that a command substitution runs a subshell after
+`||` or `&&`, and to put the lines in a script file or split the command.
+
+The bash check runs `bash` from `PATH` with `BASH_ENV` and `ENV` removed, and
+its output sent to null. If bash is missing, cannot start, or does not finish in
+2 seconds, the command is allowed. In a test, `bash -n` did not run a `BASH_ENV`
+file, so the removal is a guard, not a proven need. On bash older than 4, such as macOS /bin/bash 3.2, `zsh -f -n` also denies a command it rejects.
+
+Evidence for form 1 came from 20 headless sessions. Candidate 4 gave the
+approval phrase twice. Candidate 15 gave it once in two runs. Candidate 3 has
+the same tree shape but gave a different refusal, so it is not counted. The
+headless model paraphrases refusals, so this evidence is weak.
+
+Rule 1 allows a command it cannot parse. Rule 2 denies some of those.
 
 ## Behavior
 
-- A command that is not `Bash`, cannot be parsed, or fails inside the hook is
-  allowed. The hook exits 0 and prints nothing.
+- A command that is not `Bash`, or that fails inside the hook, is allowed. The
+  hook exits 0 and prints nothing.
+- Rule 2 denies a command substitution with a subshell after `||` or `&&`, and a
+  command that the tree and `bash -n` both reject.
 - No options, no configuration.
 
 ## Use
