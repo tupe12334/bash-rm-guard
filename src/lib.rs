@@ -57,7 +57,13 @@ pub fn decide(event: &HookEvent, cwd: Option<&Path>) -> Result<Option<HookRespon
             return Ok(Some(message));
         }
         match cwd.and_then(|cwd| check_cwd(command, cwd)) {
-            Some(message) => Ok(Some(message)),
+            Some(message) => {
+                // The deny wins, so the failed check only goes to the log.
+                if let Err(error) = unparsed {
+                    eprintln!("bash-rm-guard: {error}");
+                }
+                Ok(Some(message))
+            }
             None => unparsed,
         }
     })??;
