@@ -74,7 +74,7 @@ fn rootable(word: &str) -> bool {
 
 /// The script with each heredoc body removed.
 fn without_heredocs(script: &str) -> Option<String> {
-    let tree = shell::tree(script)?;
+    let tree = shell::tree(script).ok()?;
     let mut out = String::new();
     let mut at = 0;
     let mut stack = vec![tree.root_node()];

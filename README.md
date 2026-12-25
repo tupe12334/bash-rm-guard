@@ -99,8 +99,9 @@ Rule 1 allows a command it cannot parse. Rule 2 denies some of those.
 
 ## Behavior
 
-- A command that is not `Bash`, or that fails inside the hook, is allowed. The
-  hook exits 0 and prints nothing.
+- A command that is not `Bash` is allowed. The hook exits 0 and prints nothing.
+- A command that a check fails on, such as a panic or a `bash -n` that cannot
+  run, is not blocked. The hook says so on stderr and exits 1.
 - Rule 2 denies a command substitution with a subshell after `||` or `&&`, and a
   command that the tree and `bash -n` both reject.
 - No options, no configuration.

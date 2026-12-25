@@ -76,10 +76,10 @@ fn denies_a_command_bash_cannot_parse_with_a_reason() {
 }
 
 #[test]
-fn allows_a_tree_error_when_bash_is_not_on_path() {
+fn reports_a_tree_error_when_bash_is_not_on_path() {
     let empty = scratch_dir("no-bash");
     let (code, out) = bash_with_env("a\n| b", &[("PATH", &empty)]);
-    assert_eq!(code, 0);
+    assert_eq!(code, 1);
     assert!(out.is_empty(), "{out}");
     let _ = std::fs::remove_dir_all(&empty);
 }

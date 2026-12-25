@@ -4,6 +4,7 @@
 //! Hook input and output go through [`polyhook`].
 
 mod cwd;
+mod error;
 mod rm;
 mod shell;
 mod text;
@@ -12,6 +13,7 @@ mod unparsed;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
+pub use error::Error;
 pub use polyhook::{HookEvent, HookEventEvent, HookResponse};
 
 /// The rule 1 denial message for `command`, or `None` when rule 1 allows it.
@@ -21,7 +23,8 @@ pub fn check(command: &str) -> Option<String> {
 }
 
 /// The rule 2 denial message for `command`, or `None` when the grammar parses it.
-pub fn check_unparsed(command: &str) -> Option<String> {
+/// An error when the check could not run.
+pub fn check_unparsed(command: &str) -> Result<Option<String>, Error> {
     unparsed::check(command)
 }
 
@@ -32,17 +35,32 @@ pub fn check_cwd(command: &str, cwd: &Path) -> Option<String> {
 }
 
 /// The hook answer for `event` run in `cwd`: a deny, or `None` for no opinion.
-/// No `cwd` gives no denial from rule 3. A panic inside a check gives no opinion, never a deny.
-pub fn decide(event: &HookEvent, cwd: Option<&Path>) -> Option<HookResponse> {
+/// No `cwd` gives no denial from rule 3. An error, such as a panic inside a check,
+/// is never a deny, and a deny from another rule wins over it.
+pub fn decide(event: &HookEvent, cwd: Option<&Path>) -> Result<Option<HookResponse>, Error> {
     if event.event != HookEventEvent::ToolBefore || event.tool.as_deref() != Some("bash") {
-        return None;
+        return Ok(None);
     }
-    let command = event.input.as_ref()?.get("command")?.as_str()?;
+    let Some(command) = event
+        .input
+        .as_ref()
+        .and_then(|input| input.get("command")?.as_str())
+    else {
+        return Ok(None);
+    };
     let message = catch_unwind(AssertUnwindSafe(|| {
-        check(command)
-            .or_else(|| check_unparsed(command))
-            .or_else(|| cwd.and_then(|cwd| check_cwd(command, cwd)))
+        if let Some(message) = check(command) {
+            return Ok(Some(message));
+        }
+        let unparsed = check_unparsed(command);
+        if let Ok(Some(message)) = unparsed {
+            return Ok(Some(message));
+        }
+        match cwd.and_then(|cwd| check_cwd(command, cwd)) {
+            Some(message) => Ok(Some(message)),
+            None => unparsed,
+        }
     }))
-    .ok()??;
-    Some(HookResponse::block(&message))
+    .map_err(|_| Error::Panic)??;
+    Ok(message.map(|message| HookResponse::block(&message)))
 }

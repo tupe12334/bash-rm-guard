@@ -5,14 +5,14 @@ use bash_rm_guard::check_unparsed;
 
 fn denied(command: &str) {
     assert!(
-        check_unparsed(command).is_some(),
+        check_unparsed(command).unwrap().is_some(),
         "expected a deny for: {command}"
     );
 }
 
 fn allowed(command: &str) {
     assert!(
-        check_unparsed(command).is_none(),
+        check_unparsed(command).unwrap().is_none(),
         "expected an allow for: {command}"
     );
 }
