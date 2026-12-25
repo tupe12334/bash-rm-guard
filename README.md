@@ -47,9 +47,9 @@ are left out.
 
 ## Not covered
 
-`sudo rm` is covered only for a path such as `$X/*`.
+The first two below are covered only for a path such as `$X/*`.
 
-- `command rm`
+- `command rm` and `sudo rm`
 - `xargs rm`
 - `find -exec rm`
 - `bash -c '...'`
