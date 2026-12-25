@@ -10,7 +10,7 @@ mod shell;
 mod text;
 mod unparsed;
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::{AssertUnwindSafe, catch_unwind, set_hook, take_hook};
 use std::path::Path;
 
 pub use error::Error;
@@ -48,7 +48,7 @@ pub fn decide(event: &HookEvent, cwd: Option<&Path>) -> Result<Option<HookRespon
     else {
         return Ok(None);
     };
-    let message = catch_unwind(AssertUnwindSafe(|| {
+    let message = quiet_catch(|| {
         if let Some(message) = check(command) {
             return Ok(Some(message));
         }
@@ -60,7 +60,33 @@ pub fn decide(event: &HookEvent, cwd: Option<&Path>) -> Result<Option<HookRespon
             Some(message) => Ok(Some(message)),
             None => unparsed,
         }
-    }))
-    .map_err(|_| Error::Panic)??;
+    })??;
     Ok(message.map(|message| HookResponse::block(&message)))
+}
+
+/// Runs `check` and turns a panic into an error. The default panic report is
+/// off meanwhile: the error carries the panic text.
+fn quiet_catch<T>(check: impl FnOnce() -> T) -> Result<T, Error> {
+    let report = take_hook();
+    set_hook(Box::new(|_| {}));
+    let result = catch_unwind(AssertUnwindSafe(check));
+    set_hook(report);
+    result.map_err(|panic| {
+        let cause = panic
+            .downcast_ref::<&str>()
+            .map(|text| (*text).to_owned())
+            .or_else(|| panic.downcast_ref::<String>().cloned());
+        Error::Panic(cause.unwrap_or_else(|| "no panic text".to_owned()))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_panic_becomes_an_error_with_its_text() {
+        let error = super::quiet_catch(|| panic!("boom"))
+            .map(|()| ())
+            .unwrap_err();
+        assert!(error.to_string().starts_with("a check panicked (boom)"));
+    }
 }
