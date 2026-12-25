@@ -38,13 +38,18 @@ rm -rf /home/me/.cache/x/y
 echo 'rm -rf "$B/$d"'
 ```
 
-The text inside a quoted string, a heredoc body or a commit message is not a
-command, so it is allowed. A path such as `/bin/rm` counts as `rm`.
+A path such as `/bin/rm` counts as `rm`.
+
+Claude Code also splits the raw command at `;`, `|`, `&` and line breaks, with no
+regard for quotes. So the hook denies a part that starts with `rm` and names a
+path such as `$X/*`, also in a quoted string or a commit message. Heredoc bodies
+are left out.
 
 ## Not covered
 
+`sudo rm` is covered only for a path such as `$X/*`.
+
 - `command rm`
-- `sudo rm`
 - `xargs rm`
 - `find -exec rm`
 - `bash -c '...'`

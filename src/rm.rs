@@ -165,7 +165,7 @@ fn guarded(node: Node, script: &str) -> bool {
 }
 
 /// The leading run of letters, digits and underscores.
-fn identifier(text: &str) -> &str {
+pub(crate) fn identifier(text: &str) -> &str {
     let end = text
         .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
         .unwrap_or(text.len());

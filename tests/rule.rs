@@ -197,7 +197,6 @@ fn allows_a_command_that_is_not_rm() {
 
 #[test]
 fn allows_forms_that_are_not_covered() {
-    allowed(r#"sudo rm -rf "$B/$d""#);
     allowed(r#"printf x | xargs rm -rf "$B""#);
     allowed(r#"find . -exec rm -rf "$B/{}" ;"#);
     allowed(r#"bash -c 'rm -rf "$B/$d"'"#);

@@ -4,6 +4,7 @@
 
 mod rm;
 mod shell;
+mod text;
 mod unparsed;
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -13,7 +14,7 @@ pub use polyhook::{HookEvent, HookEventEvent, HookResponse};
 /// The rule 1 denial message for `command`, or `None` when rule 1 allows it.
 /// A command that cannot be parsed is allowed by this rule.
 pub fn check(command: &str) -> Option<String> {
-    rm::check(command)
+    rm::check(command).or_else(|| text::check(command))
 }
 
 /// The rule 2 denial message for `command`, or `None` when the grammar parses it.
