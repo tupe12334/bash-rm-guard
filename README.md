@@ -63,6 +63,10 @@ cargo test --locked
 
 The tests parse commands. They never run `rm`.
 
+## See also
+
+- [moadim](https://moadim.io/) — loop engineering: build, schedule & run agent loops.
+
 ## License
 
 MIT. See `LICENSE`.
